@@ -5,13 +5,20 @@ import numpy as np
 from PIL import Image
 from pathlib import Path
 import cv2
+
 # -------------------------------
 # 1. Project configuration
 # -------------------------------
 
+st.set_page_config(
+    page_title="Facial Expression Recognition",
+    page_icon="😊",
+    layout="centered"
+)
+
 BASE_DIR = Path(__file__).resolve().parent
 
-MODEL_PATH = BASE_DIR / "models" / "best_fer_improved.keras"
+MODEL_PATH = BASE_DIR / "models" / "fer_v4_final.keras"
 
 CLASS_NAMES = [
     "Angry",
@@ -24,11 +31,16 @@ CLASS_NAMES = [
 ]
 
 # -------------------------------
-# 2. Load trained model
+# 2. Load trained V4 model
 # -------------------------------
 
 @st.cache_resource
 def load_model():
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(
+            f"Model not found: {MODEL_PATH}"
+        )
+
     return tf.keras.models.load_model(
         MODEL_PATH,
         compile=False
@@ -36,32 +48,26 @@ def load_model():
 
 model = load_model()
 
+# Load face detector once
+face_cascade = cv2.CascadeClassifier(
+    cv2.data.haarcascades +
+    "haarcascade_frontalface_default.xml"
+)
+
 # -------------------------------
 # 3. Preprocess uploaded image
 # -------------------------------
 
-
 def preprocess_image(image):
 
-    # Convert PIL image to RGB
     image = image.convert("RGB")
-
-    # Convert to NumPy array
     image_array = np.array(image)
 
-    # Convert RGB to grayscale
     gray = cv2.cvtColor(
         image_array,
         cv2.COLOR_RGB2GRAY
     )
 
-    # Load Haar Cascade face detector
-    face_cascade = cv2.CascadeClassifier(
-        cv2.data.haarcascades +
-        "haarcascade_frontalface_default.xml"
-    )
-
-    # Detect faces
     faces = face_cascade.detectMultiScale(
         gray,
         scaleFactor=1.1,
@@ -71,32 +77,37 @@ def preprocess_image(image):
 
     if len(faces) == 0:
         raise ValueError(
-            "No face detected. Please upload a clear, front-facing image."
+            "No face detected. Please upload a clear, "
+            "front-facing image."
         )
 
-    # Select the largest detected face
+    # Select largest detected face
     x, y, w, h = max(
         faces,
         key=lambda face: face[2] * face[3]
     )
-    # Add padding around detected face
+
+    # Add padding
     padding = int(0.15 * max(w, h))
-    
+
     x1 = max(0, x - padding)
     y1 = max(0, y - padding)
     x2 = min(gray.shape[1], x + w + padding)
     y2 = min(gray.shape[0], y + h + padding)
- 
-        # Crop the face
-    face = gray[y:y+h, x:x+w]
+
+    # Crop using padded coordinates
+    face = gray[y1:y2, x1:x2]
 
     # Resize to FER-2013 dimensions
     face = cv2.resize(face, (48, 48))
+
+    # Display processed face
     st.image(
-    face,
-    caption="Detected and cropped face (48 × 48)",
-    width=150
-)
+        face,
+        caption="Detected face (48 × 48)",
+        width=150
+    )
+
     # Normalize
     face = face.astype("float32") / 255.0
 
@@ -110,16 +121,11 @@ def preprocess_image(image):
 # 4. Streamlit interface
 # -------------------------------
 
-st.set_page_config(
-    page_title="Facial Expression Recognition",
-    page_icon="😊",
-    layout="centered"
-)
-
 st.title("Facial Expression Recognition")
+
 st.write(
-    "Upload a facial image to predict its emotional expression "
-    "using our trained CNN model."
+    "Upload a facial image to predict its emotional "
+    "expression using our trained CNN model."
 )
 
 st.info(
@@ -134,32 +140,39 @@ uploaded_file = st.file_uploader(
 
 if uploaded_file is not None:
 
-    image = Image.open(uploaded_file)
+    try:
+        image = Image.open(uploaded_file)
 
-    st.subheader("Uploaded Image")
-    st.image(image, width=300)
+        st.subheader("Uploaded Image")
+        st.image(image, width=300)
 
-    if st.button("Predict Emotion"):
+        if st.button("Predict Emotion"):
 
-        processed_image = preprocess_image(image)
+            with st.spinner("Analyzing facial expression..."):
 
-        # Model prediction
-        predictions = model.predict(
-            processed_image,
-            verbose=0
-        )[0]
+                processed_image = preprocess_image(image)
 
-        predicted_index = int(np.argmax(predictions))
-        predicted_emotion = CLASS_NAMES[predicted_index]
+                predictions = model.predict(
+                    processed_image,
+                    verbose=0
+                )[0]
 
-        st.success(
-            f"Predicted Emotion: {predicted_emotion}"
-        )
+                predicted_index = int(np.argmax(predictions))
+                predicted_emotion = CLASS_NAMES[predicted_index]
 
-        st.subheader("Class Scores")
+            st.success(
+                f"Predicted Emotion: {predicted_emotion}"
+            )
 
-        for name, score in zip(CLASS_NAMES, predictions):
+            st.subheader("Class Scores")
 
-            st.write(f"**{name}: {score * 100:.2f}%**")
+            for name, score in zip(CLASS_NAMES, predictions):
 
-            st.progress(float(score))
+                st.write(
+                    f"**{name}: {score * 100:.2f}%**"
+                )
+
+                st.progress(float(score))
+
+    except Exception as e:
+        st.error(str(e))
